@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ProcessedJaddlArticle } from '@/types/contentful';
 import { cn } from '@/lib/utils';
-import { generateArticleSlug } from '@/lib/utils/slug';
 
 interface ArticleCardProps {
   article: ProcessedJaddlArticle;
@@ -36,7 +35,7 @@ export function ArticleCard({ article, className }: ArticleCardProps) {
     return 'REGULAR SEASON';
   };
 
-  const articleSlug = generateArticleSlug(article.title, article.year, article.week);
+  const articleSlug = article.slug;
 
   return (
     <Card className={cn("hover:shadow-lg transition-all duration-200 group overflow-hidden cursor-pointer h-full flex flex-col p-0", className)}>

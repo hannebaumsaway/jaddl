@@ -223,6 +223,12 @@ export interface ProcessedTrophy {
 
 export interface ProcessedJaddlArticle {
   id: string;
+  /**
+   * The article's URL under /news. The entry's stored `slug` when it has one,
+   * otherwise derived from title/year/week. A stored slug is a pin: it does not
+   * move when the title is edited, so links already sent out keep working.
+   */
+  slug: string;
   title: string;
   subtitle?: string;
   content: any;

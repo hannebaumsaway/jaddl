@@ -17,7 +17,6 @@ import { getCurrentSeason, calculateStandings, getTeams } from '@/lib/supabase/a
 import { supabase } from '@/lib/supabase/client';
 import { SimpleStandingsTable } from '@/components/standings/SimpleStandingsTable';
 import { enrichTeamsWithSupabaseData } from '@/lib/utils/team-mapping';
-import { generateArticleSlug } from '@/lib/utils/slug';
 import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = {
@@ -114,7 +113,7 @@ export default async function HomePage() {
              {recentArticles.map((article) => (
                <Link 
                  key={article.id} 
-                 href={`/news/${generateArticleSlug(article.title, article.year, article.week)}`}
+                 href={`/news/${article.slug}`}
                  className="block"
                >
                  <Card className="hover:shadow-md transition-shadow overflow-hidden p-0 cursor-pointer">

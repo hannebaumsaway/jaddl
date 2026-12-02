@@ -529,6 +529,20 @@ so only its empty shell is static and the data is live. `/news` is ○ and reads
 `/api/revalidate?path=/news`. `?tag=…` does nothing for it, because the
 Contentful SDK makes its requests through axios rather than `fetch`, so no
 response is ever tagged.
+
+**Article URLs are pinned, not derived.** `/news/[id]` is
+`year-week-N-title-slug`, and it used to be regenerated from the title on every
+request, so editing a published headline 404'd every link already sent out
+(2026 Week 12 did exactly that). `ProcessedJaddlArticle.slug` is now the
+entry's stored `slug` field when it has one, else the title-derived slug, and
+every link reads `article.slug`. `getJaddlArticleBySlug` resolves a URL by the
+stored slug first, then the current title, then, only if that year/week has
+exactly one article, that article. Most 2010-2016 weeks hold several, so
+it never guesses between them. Anything not reached at `article.slug` (an old
+title, an entry id) gets a 308 to it. `pnpm article` writes `slug` on create,
+and on `--update` pins the old URL before retitling a published entry, or
+refuses when the content type has no `slug` field (`--retitle` overrides).
+Never write a URL from `generateArticleSlug` directly.
 - `src/app/(admin)/admin/` — score import and playoff export dashboards, all client components, plus `admin/preview/[id]`, which renders an **unpublished** article through the real article shell. It reads via the Contentful *preview* API and lives under `/admin` so `proxy.ts` gates it — unpublished copy is behind the admin session rather than merely at an unguessable URL.
 - `src/app/api/` — admin auth (`login`/`logout`/`verify`), `admin/import-scores`, `export-playoff-data`, `revalidate`, and the diagnostic `analyze-db` / `test-supabase` routes.
 - `src/proxy.ts` gates the admin surface (see below). Next 16 renamed the `middleware` convention to `proxy`; it runs on the **Node** runtime, which is not configurable.

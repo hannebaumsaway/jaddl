@@ -7,6 +7,10 @@
  *   pnpm article --read <entryId> --out /tmp/week1.md     # back out as markdown
  *   pnpm article --file /tmp/week2.md --update <entryId>  # revise in place
  *
+ * A published article's URL is its stored `slug`, or failing that its title.
+ * `--update` pins the old URL before retitling a published entry, and refuses
+ * when the content type has no `slug` field to pin it in (`--retitle` overrides).
+ *
  * **Articles live in Contentful, not in this repo.** There is no `drafts/`
  * directory: two copies of a piece drift, and did — a title edited in the
  * Contentful editor left the local file wrong within minutes. The markdown a
@@ -23,6 +27,7 @@ import { parseArticleSource, parseArticleMarkdown } from './src/lib/articles/mar
 import { checkVoice, checkHeadline, formatVoiceFindings } from './src/lib/articles/voice-check';
 import { markdownBlocksToRichText } from './src/lib/articles/rich-text';
 import { richTextToMarkdown, toArticleSource } from './src/lib/articles/from-rich-text';
+import { generateArticleSlug } from './src/lib/utils/slug';
 
 const LOCALE = 'en-US';
 const CONTENT_TYPE = 'jaddlArticle';
@@ -156,11 +161,37 @@ async function main() {
 
   const { space, env } = await environment();
 
+  // The /news URL is the stored `slug` when an entry has one, else derived from
+  // the title. Optional until the content type has the field.
+  const contentType = await env.getContentType(CONTENT_TYPE);
+  const hasSlugField = contentType.fields.some((f: any) => f.id === 'slug');
+
   const updateId = arg('update');
   if (updateId) {
     let entry = await env.getEntry(updateId);
     assertArticle(entry);
     const wasPublished = entry.isPublished();
+
+    // A published article's URL is already out in the world. Retitling one
+    // without a stored slug would 404 every link to it, so pin the old URL
+    // first, or refuse when there is nowhere to pin it.
+    const oldTitle: string | undefined = entry.fields.title?.[LOCALE];
+    const retitled = !!oldTitle && oldTitle !== source.title;
+    if (retitled && wasPublished && !entry.fields.slug?.[LOCALE]) {
+      const oldSlug = generateArticleSlug(oldTitle!, entry.fields.year?.[LOCALE], entry.fields.week?.[LOCALE]);
+      if (hasSlugField) {
+        entry.fields.slug = { [LOCALE]: oldSlug };
+        console.log('');
+        console.log(`  Retitled — pinning the existing URL: /news/${oldSlug}`);
+      } else if (!flag('retitle')) {
+        console.log('');
+        console.log(`  Refusing: this would change the title of a PUBLISHED article, and its URL`);
+        console.log(`  (/news/${oldSlug}) with it. Keep the title, add a \`slug\` field to`);
+        console.log(`  jaddlArticle so the URL can be pinned, or pass --retitle to break the link.`);
+        return;
+      }
+    }
+
     for (const [k, v] of Object.entries(fields)) entry.fields[k] = v as any;
     entry = await entry.update();
     console.log('');
@@ -199,6 +230,11 @@ async function main() {
     console.log('');
     console.log('  Dry run. Nothing was written. Add --create to make the entry.');
     return;
+  }
+
+  // Pinned from birth, so a later headline edit never moves it.
+  if (hasSlugField) {
+    fields.slug = { [LOCALE]: generateArticleSlug(source.title, source.year, source.week) };
   }
 
   const entry = await env.createEntry(CONTENT_TYPE, { fields: fields as any });

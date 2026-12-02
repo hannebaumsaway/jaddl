@@ -1,5 +1,6 @@
 import { Asset, Entry } from 'contentful';
 import { getContentfulClient } from './client';
+import { generateArticleSlug, generateSlug, parseArticleSlug } from '@/lib/utils/slug';
 import { 
   NewsArticleFields, 
   TeamProfileFields, 
@@ -386,6 +387,9 @@ export async function getJaddlArticleById(
   try {
     const client = getContentfulClient(preview);
     const entry = await client.getEntry(id, { include: 1 });
+    // The space also holds a portfolio site; an id URL must not render one of
+    // its entries as an article (or redirect to a slug built from it).
+    if (entry.sys.contentType?.sys.id !== 'jaddlArticle') return null;
     return processJaddlArticle(entry);
   } catch (error) {
     console.error(`Error fetching JADDL article with id ${id}:`, error);
@@ -393,38 +397,60 @@ export async function getJaddlArticleById(
   }
 }
 
+/**
+ * Resolve a /news URL to an article, in order of how deliberate the match is:
+ *
+ * 1. An entry whose stored `slug` is exactly this URL. That field is the pin:
+ *    it survives a title edit, which is the whole point of it.
+ * 2. An entry whose *current* title produces this URL. Covers entries with no
+ *    stored slug yet, and the new-title URL of a pinned one.
+ * 3. The only article that year and week, if there is exactly one. A stale
+ *    link can only mean it. The 2010-2016 archive often has three or four
+ *    pieces in one week, so this never guesses between several.
+ *
+ * Anything found by 2 or 3 is not at its canonical URL; the page redirects to
+ * `article.slug`.
+ */
 export async function getJaddlArticleBySlug(
   slug: string,
   preview = false
 ): Promise<ProcessedJaddlArticle | null> {
   try {
-    const { parseArticleSlug } = await import('@/lib/utils/slug');
     const parsed = parseArticleSlug(slug);
-    
     if (!parsed) {
       return null;
     }
 
-    const { year, week, titleSlug } = parsed;
-    
     const client = getContentfulClient(preview);
+
+    // Queried on its own rather than filtered from the year/week list below,
+    // so a pinned URL keeps resolving even if the entry's week is corrected.
+    // Fails (unknown field) until the content type has `slug`; that is fine.
+    try {
+      const pinned = await client.getEntries({
+        content_type: 'jaddlArticle',
+        'fields.slug': slug,
+        include: 1,
+        limit: 1,
+      } as any);
+      if (pinned.items[0]) return processJaddlArticle(pinned.items[0]);
+    } catch {
+      // no slug field yet
+    }
+
+    const { year, week, titleSlug } = parsed;
     const entries = await client.getEntries({
       content_type: 'jaddlArticle',
       'fields.year': year,
       'fields.week': week,
       include: 1,
     });
+    const articles = entries.items.map(processJaddlArticle);
 
-    // Find the article that matches the title slug
-    for (const entry of entries.items) {
-      const article = processJaddlArticle(entry);
-      const { generateSlug } = await import('@/lib/utils/slug');
-      if (generateSlug(article.title) === titleSlug) {
-        return article;
-      }
-    }
-
-    return null;
+    return (
+      articles.find(a => generateSlug(a.title) === titleSlug) ??
+      (articles.length === 1 ? articles[0] : null)
+    );
   } catch (error) {
     console.error(`Error fetching JADDL article with slug ${slug}:`, error);
     return null;
@@ -489,6 +515,7 @@ function processJaddlArticle(entry: any): ProcessedJaddlArticle {
   
   return {
     id: entry.sys.id,
+    slug: fields.slug || generateArticleSlug(fields.title, fields.year, fields.week),
     title: fields.title,
     subtitle: fields.subtitle,
     content: fields.content,

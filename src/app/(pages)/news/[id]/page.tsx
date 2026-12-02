@@ -1,6 +1,6 @@
 import React from 'react';
 import { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
 import { getJaddlArticleById, getJaddlArticleBySlug } from '@/lib/contentful/api';
 import { loadWeekSlate } from '@/lib/articles/slate';
 import { ArticleDetailClient } from './article-detail-client';
@@ -82,6 +82,12 @@ export default async function ArticlePage(props: ArticlePageProps) {
 
   if (!article) {
     notFound();
+  }
+
+  // One canonical URL per article. A link built from an old title, or from the
+  // entry id, lands here and is forwarded rather than 404ing.
+  if (params.id !== article.slug) {
+    permanentRedirect(`/news/${article.slug}`);
   }
 
   // The rail's scores come from Supabase, never from the prose, so a recap
