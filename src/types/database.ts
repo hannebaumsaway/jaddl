@@ -242,6 +242,10 @@ export interface PlayoffSeedResult {
   teamRecord: TeamRecord;
   isDivisionWinner: boolean;
   isWildcard: boolean;
+  /** Division/quad name, or null in a season without groups. */
+  group: string | null;
+  /** Place within that group under the seeding tiebreakers (1 = winner). */
+  groupSeed: number | null;
 }
 
 // Playoff seed database row

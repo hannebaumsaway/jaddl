@@ -129,21 +129,38 @@ export async function GET(request: Request) {
     const playoffTeams = config.playoffTeams;
     const totalTeams = leagueSeason?.team_count || teams.length;
     const groupWinnerCount = divisionWinners.size;
-    const wildcardCount = Math.max(0, playoffTeams - groupWinnerCount);
+    // Top-N-per-group seasons (2026 onward) have no wildcards; each group plays
+    // its own bracket and the group champions meet in the final.
+    const perGroup = config.qualifiersPerGroup;
+    const wildcardCount = perGroup !== null ? 0 : Math.max(0, playoffTeams - groupWinnerCount);
     const wildcardBasis = config.wildcardRule === 'points'
       ? 'highest total season points'
       : 'best overall record';
+    const groupLower = groupLabel.toLowerCase();
+    const placeLabel = (s: { group: string | null; groupSeed: number | null }) =>
+      `${s.group ?? groupLabel} #${s.groupSeed ?? '?'}`;
 
     let output = `# Fantasy Football League Playoff Scenario Analysis\n\n`;
     output += `**Season:** ${year}\n`;
     output += `**Current Week:** ${currentWeek}\n`;
     output += `**Total Teams:** ${totalTeams}\n`;
     output += `**Playoff Structure:**\n`;
-    
-    output += `- **Structure:** ${groupWinnerCount} ${groupLabel.toLowerCase()}${groupWinnerCount === 1 ? '' : 's'}, ${totalTeams} teams\n`;
-    output += `- **Playoff Field:** ${playoffTeams} teams — ${groupWinnerCount} ${groupLabel.toLowerCase()} winner${groupWinnerCount === 1 ? '' : 's'} + ${wildcardCount} wildcard${wildcardCount === 1 ? '' : 's'}\n`;
 
-    if (config.usesPods) {
+    output += `- **Structure:** ${groupWinnerCount} ${groupLower}${groupWinnerCount === 1 ? '' : 's'}, ${totalTeams} teams\n`;
+    if (perGroup !== null) {
+      output += `- **Playoff Field:** ${playoffTeams} teams — the top ${perGroup} in each ${groupLower}, no wildcards\n`;
+    } else {
+      output += `- **Playoff Field:** ${playoffTeams} teams — ${groupWinnerCount} ${groupLower} winner${groupWinnerCount === 1 ? '' : 's'} + ${wildcardCount} wildcard${wildcardCount === 1 ? '' : 's'}\n`;
+    }
+
+    if (perGroup !== null) {
+      output += `- **Regular Season:** Weeks 1-${regularSeasonEnd} (all weeks count toward records)\n`;
+      output += `- **Bracket:** played inside each ${groupLower}\n`;
+      output += `  - Round 1 (quarterfinals): #2 vs #3 in each ${groupLower}; each ${groupLower} winner has a BYE\n`;
+      output += `  - Round 2 (semifinals): the round 1 winner plays its ${groupLower} winner\n`;
+      output += `  - Round 3 (championship): the ${groupWinnerCount} ${groupLower} champions\n`;
+      output += `- **Seed numbers** (1-${playoffTeams}) are labels only: ${groupLower} winners, then second places, then third places\n\n`;
+    } else if (config.usesPods) {
       output += `- **Regular Season (${groupLabel} Standings):** Weeks 1-${regularSeasonEnd - 1} only (Week ${regularSeasonEnd} does NOT count toward ${groupLabel.toLowerCase()} standings)\n`;
       output += `- **Week ${regularSeasonEnd}:** Counts only toward the points title and wildcard qualification\n`;
       output += `- **Playoff Seeding:**\n`;
@@ -169,7 +186,11 @@ export async function GET(request: Request) {
     standings.forEach((team, index) => {
       const seed = projectedSeeds.find(s => s.team_id === team.team_id);
       let status = '⚪';
-      if (seed?.isDivisionWinner) {
+      if (seed && perGroup !== null) {
+        status = seed.isDivisionWinner
+          ? `🏆 ${seed.group} winner — BYE (seed ${seed.seed})`
+          : `✅ ${placeLabel(seed)} (seed ${seed.seed})`;
+      } else if (seed?.isDivisionWinner) {
         status = config.usesPods
           ? `🏆 ${groupLabel} winner (seed ${seed.seed})`
           : `🏆 ${groupLabel} winner — BYE (seed ${seed.seed})`;
@@ -184,7 +205,9 @@ export async function GET(request: Request) {
       output += `| ${index + 1} | ${team.team.team_name} | ${team.wins} | ${team.losses} | ${team.ties} | ${winPct}% | ${team.points_for.toFixed(1)} | ${team.points_against.toFixed(1)} | ${team.point_differential.toFixed(1)} | ${status} |\n`;
     });
 
-    output += `\n*🏆 = Projected ${groupLabel.toLowerCase()} winner | 🎯 = Projected wildcard | ⚪ = Outside the field*\n`;
+    output += perGroup !== null
+      ? `\n*🏆 = Projected ${groupLower} winner | ✅ = Projected top ${perGroup} in ${groupLower} | ⚪ = Outside the field*\n`
+      : `\n*🏆 = Projected ${groupLower} winner | 🎯 = Projected wildcard | ⚪ = Outside the field*\n`;
     output += `*Projection reflects results through Week ${currentWeek}.*\n\n`;
 
     // Show division/quad standings if applicable
@@ -210,18 +233,31 @@ export async function GET(request: Request) {
     } else if (standingsData.divisions) {
       output += `## Division Standings\n\n`;
       Object.entries(standingsData.divisions).forEach(([divName, divStandings]) => {
+        // In top-N seasons the cut line is the point of this table, so order
+        // rows by seeding place (which applies head-to-head) rather than the
+        // display sort, and mark every qualifier.
+        const seedOf = (teamId: number) => projectedSeeds.find(s => s.team_id === teamId);
+        const rows = perGroup !== null
+          ? [
+              ...divStandings
+                .filter(t => seedOf(t.team_id))
+                .sort((a, b) => (seedOf(a.team_id)!.groupSeed ?? 0) - (seedOf(b.team_id)!.groupSeed ?? 0)),
+              ...divStandings.filter(t => !seedOf(t.team_id)),
+            ]
+          : divStandings;
         output += `### ${divName}\n`;
         output += `| Rank | Team | W | L | T | Win % | Points For | Div W | Div L | Div T |\n`;
         output += `|------|------|---|---|---|-------|------------|-------|-------|-------|\n`;
-        divStandings.forEach((team, index) => {
-          const isWinner = index === 0;
+        rows.forEach((team, index) => {
+          const isWinner = perGroup !== null ? divisionWinners.has(team.team_id) : index === 0;
+          const isQualifier = perGroup !== null && !isWinner && seededTeamIds.has(team.team_id);
           const winPct = team.wins + team.losses + team.ties > 0
             ? ((team.wins + team.ties * 0.5) / (team.wins + team.losses + team.ties) * 100).toFixed(1)
             : '0.0';
           const divWins = team.division_wins ?? 0;
           const divLosses = team.division_losses ?? 0;
           const divTies = team.division_ties ?? 0;
-          const status = isWinner ? '🏆' : '';
+          const status = isWinner ? '🏆' : isQualifier ? '✅' : '';
           output += `| ${index + 1}${status} | ${team.team.team_name} | ${team.wins} | ${team.losses} | ${team.ties} | ${winPct}% | ${team.points_for.toFixed(1)} | ${divWins} | ${divLosses} | ${divTies} |\n`;
         });
         output += `\n`;
@@ -302,6 +338,31 @@ export async function GET(request: Request) {
           });
         output += `\n*✅ = currently in | ❌ = currently out. Week ${regularSeasonEnd} points DO count here.*\n\n`;
       }
+    } else if (perGroup !== null) {
+      output += `## Projected Playoff Field\n\n`;
+      const groupNames = Array.from(new Set(projectedSeeds.map(s => s.group ?? groupLabel)));
+      groupNames.forEach(groupName => {
+        const inGroup = projectedSeeds
+          .filter(s => (s.group ?? groupLabel) === groupName)
+          .sort((a, b) => (a.groupSeed ?? 0) - (b.groupSeed ?? 0));
+        output += `### ${groupName} (top ${perGroup} advance)\n`;
+        inGroup.forEach(s => {
+          const label = s.isDivisionWinner ? `🏆 ${groupLower} winner — BYE` : '✅ in';
+          output += `${s.groupSeed}. ${describe(s.teamRecord)} — ${label} (seed ${s.seed})\n`;
+        });
+        const groupRows = standingsData.divisions?.[groupName] ?? standingsData.quads?.[groupName] ?? [];
+        groupRows
+          .filter(t => !seededTeamIds.has(t.team_id))
+          .forEach(t => {
+            output += `- ❌ ${describe(t)}\n`;
+          });
+        const [, second, third] = inGroup;
+        if (second && third) {
+          output += `*Round 1: ${second.team.team_name} vs ${third.team.team_name}; winner plays ${inGroup[0].team.team_name}.*\n`;
+        }
+        output += `\n`;
+      });
+      output += `*Projection as of Week ${currentWeek} of ${regularSeasonEnd}. Teams outside the top ${perGroup} are listed in display order.*\n\n`;
     } else {
       output += `## Projected Playoff Field\n\n`;
       output += `### In the field (${projectedSeeds.length} of ${playoffTeams}):\n`;
@@ -341,13 +402,20 @@ export async function GET(request: Request) {
         // This is a planning export, so projecting over a finished season is
         // intentional here — the seed rows themselves still come from the DB.
         const calculatedSeeds = await calculatePlayoffSeeds(year, { allowCompletedSeason: true });
-        const seedMap = new Map(calculatedSeeds.map(s => [s.seed, s]));
+        // Keyed by team, not seed: stored rows can predate a score correction
+        // that reorders the recomputed seeds, and a seed-keyed lookup would then
+        // print another team's name and record beside the stored seed.
+        const seedMap = new Map(calculatedSeeds.map(s => [s.team_id, s]));
 
         output += `## Official Playoff Seeds (After Week ${regularSeasonEnd})\n\n`;
         seedRows.forEach(seedRow => {
-          const calculatedSeed = seedMap.get(seedRow.seed);
+          const calculatedSeed = seedMap.get(seedRow.team_id);
           const teamName = calculatedSeed?.team.team_name || `Team ${seedRow.team_id}`;
-          const typeLabel = seedRow.is_division_winner ? `🏆 ${groupLabel} Winner` : '🎯 Wildcard';
+          const typeLabel = perGroup !== null
+            ? (seedRow.is_division_winner
+                ? `🏆 ${calculatedSeed?.group ?? groupLabel} Winner`
+                : calculatedSeed ? placeLabel(calculatedSeed) : groupLabel)
+            : seedRow.is_division_winner ? `🏆 ${groupLabel} Winner` : '🎯 Wildcard';
           const record = calculatedSeed
             ? `(${calculatedSeed.teamRecord.wins}-${calculatedSeed.teamRecord.losses}-${calculatedSeed.teamRecord.ties}, ${calculatedSeed.teamRecord.points_for.toFixed(1)} PF)`
             : '';
@@ -382,35 +450,45 @@ export async function GET(request: Request) {
     }
 
     output += `## Playoff Qualification Rules\n\n`;
-    
-    output += `### ${groupLabel} Winners (Seeds 1-${groupWinnerCount}):\n`;
-    if (config.usesPods) {
-      output += `- Top team in each ${groupLabel.toLowerCase()} by Weeks 1-${regularSeasonEnd - 1} only (Week ${regularSeasonEnd} does NOT count)\n`;
-      output += `- Automatic bid; seeds 1-2 get a BYE in Week 15\n\n`;
-    } else {
-      output += `- Top team in each ${groupLabel.toLowerCase()} by the tiebreaker rules below\n`;
-      output += `- Automatic bid and a first-round BYE\n\n`;
-    }
 
-    output += `### Wildcards (Seeds ${groupWinnerCount + 1}-${playoffTeams}):\n`;
-    output += `- The ${wildcardCount} non-${groupLabel.toLowerCase()}-winners with the ${wildcardBasis}\n`;
-    if (config.usesPods) {
-      output += `- Week ${regularSeasonEnd} points DO count toward wildcard qualification\n\n`;
+    if (perGroup !== null) {
+      output += `### Qualifying:\n`;
+      output += `- The top ${perGroup} in each ${groupLower} by the tiebreaker rules below; no wildcards\n`;
+      output += `- Each ${groupLower} winner gets a first-round BYE\n\n`;
+      output += `### Bracket (within each ${groupLower}):\n`;
+      output += `- **Round 1 (quarterfinals):** #2 vs #3\n`;
+      output += `- **Round 2 (semifinals):** round 1 winner vs the ${groupLower} winner\n`;
+      output += `- **Round 3 (championship):** the ${groupLower} champions meet\n\n`;
     } else {
-      output += `- Ranked by the same tiebreaker chain as the winners\n\n`;
-    }
+      output += `### ${groupLabel} Winners (Seeds 1-${groupWinnerCount}):\n`;
+      if (config.usesPods) {
+        output += `- Top team in each ${groupLabel.toLowerCase()} by Weeks 1-${regularSeasonEnd - 1} only (Week ${regularSeasonEnd} does NOT count)\n`;
+        output += `- Automatic bid; seeds 1-2 get a BYE in Week 15\n\n`;
+      } else {
+        output += `- Top team in each ${groupLabel.toLowerCase()} by the tiebreaker rules below\n`;
+        output += `- Automatic bid and a first-round BYE\n\n`;
+      }
 
-    if (config.usesPods) {
-      output += `### Week 15 Playoffs (Pod Structure):\n`;
-      output += `- **Seeds 1-2:** BYE (automatically advance to semifinals)\n`;
-      output += `- **Pod A:** Seeds 3, 5, 8 play - highest score advances\n`;
-      output += `- **Pod B:** Seeds 4, 6, 7 play - highest score advances\n`;
-      output += `- The 2 pod winners join seeds 1-2 in the semifinals\n\n`;
-    } else {
-      output += `### Bracket:\n`;
-      output += `- **Round 1 (quarterfinals):** seeds ${groupWinnerCount + 1}-${playoffTeams} play; ${groupLabel.toLowerCase()} winners have byes\n`;
-      output += `- **Round 2 (semifinals):** round 1 winners join the ${groupWinnerCount} ${groupLabel.toLowerCase()} winner${groupWinnerCount === 1 ? '' : 's'}\n`;
-      output += `- **Round 3:** championship\n\n`;
+      output += `### Wildcards (Seeds ${groupWinnerCount + 1}-${playoffTeams}):\n`;
+      output += `- The ${wildcardCount} non-${groupLabel.toLowerCase()}-winners with the ${wildcardBasis}\n`;
+      if (config.usesPods) {
+        output += `- Week ${regularSeasonEnd} points DO count toward wildcard qualification\n\n`;
+      } else {
+        output += `- Ranked by the same tiebreaker chain as the winners\n\n`;
+      }
+
+      if (config.usesPods) {
+        output += `### Week 15 Playoffs (Pod Structure):\n`;
+        output += `- **Seeds 1-2:** BYE (automatically advance to semifinals)\n`;
+        output += `- **Pod A:** Seeds 3, 5, 8 play - highest score advances\n`;
+        output += `- **Pod B:** Seeds 4, 6, 7 play - highest score advances\n`;
+        output += `- The 2 pod winners join seeds 1-2 in the semifinals\n\n`;
+      } else {
+        output += `### Bracket:\n`;
+        output += `- **Round 1 (quarterfinals):** seeds ${groupWinnerCount + 1}-${playoffTeams} play; ${groupLabel.toLowerCase()} winners have byes\n`;
+        output += `- **Round 2 (semifinals):** round 1 winners join the ${groupWinnerCount} ${groupLabel.toLowerCase()} winner${groupWinnerCount === 1 ? '' : 's'}\n`;
+        output += `- **Round 3:** championship\n\n`;
+      }
     }
 
     output += `### Tiebreaker Rules (seeding order):\n`;

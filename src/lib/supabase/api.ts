@@ -319,8 +319,13 @@ export async function getWeeklyMatchups(
  * 2025 was the pod experiment: an 8-team field where the four quad winners took
  * seeds 1-4, wildcards were ranked purely on points, and Week 14 was a play-in
  * (points counted, W-L did not), pushing playoffs to NFL week 15.
- * 2026 returns to the historical format used every year from 2007-2024: a 6-team
- * field, group winners on top with byes, and wildcards ranked by record.
+ * 2007-2024 are configured as a 6-team field: group winners on top with byes,
+ * and wildcards ranked by record.
+ * 2026 onward: the top three in each division (East, West) make a 6-team field,
+ * and each division plays its own bracket — 2 vs 3 in round 1, the winner meets
+ * the division winner in round 2, and the two division champions play the final.
+ * There are no wildcards. Ryan confirmed this on 2026-12-02; the Week 11 and 12
+ * recaps had shipped playoff math built on the wildcard format.
  *
  * `regularSeasonWeeks` is the last NFL week imported as a regular-season game.
  * Playoff games are NOT stored by NFL week — every season since 2007 records them
@@ -331,7 +336,15 @@ export async function getWeeklyMatchups(
 export interface SeasonConfig {
   playoffTeams: number;
   usesPods: boolean;
-  wildcardRule: 'points' | 'record';
+  /**
+   * When set, the field is the top N of every division/quad and the bracket is
+   * played inside each group until the group champions meet in the final.
+   * There are no wildcards, so `wildcardRule` is null. When null, group winners
+   * take the top seeds and wildcards fill the remaining spots.
+   */
+  qualifiersPerGroup: number | null;
+  /** How wildcards are ranked; null when the season has none. */
+  wildcardRule: 'points' | 'record' | null;
   regularSeasonWeeks: number;
   /**
    * Regular-season weeks whose games do NOT count toward W-L-T. Points still
@@ -352,14 +365,26 @@ export function getSeasonConfig(seasonYear: number): SeasonConfig {
     return {
       playoffTeams: 8,
       usesPods: true,
+      qualifiersPerGroup: null,
       wildcardRule: 'points',
       regularSeasonWeeks,
       recordExcludesWeeks: [14],
     };
   }
+  if (seasonYear >= 2026) {
+    return {
+      playoffTeams: 6,
+      usesPods: false,
+      qualifiersPerGroup: 3,
+      wildcardRule: null,
+      regularSeasonWeeks,
+      recordExcludesWeeks: [],
+    };
+  }
   return {
     playoffTeams: 6,
     usesPods: false,
+    qualifiersPerGroup: null,
     wildcardRule: 'record',
     regularSeasonWeeks,
     recordExcludesWeeks: [],
@@ -888,11 +913,18 @@ export async function hasRecordedPlayoffs(seasonYear: number): Promise<boolean> 
 /**
  * Calculate playoff seeds for a given season.
  *
- * Group (division/quad) winners take the top seeds, ordered against each other;
- * wildcards fill the remaining spots. The field size and wildcard rule come from
- * `getSeasonConfig`, so the shape adapts to however many groups the season has:
+ * The shape comes from `getSeasonConfig` and adapts to however many groups the
+ * season has:
  *   - 2025: 4 quad winners (seeds 1-4) + 4 wildcards by points (seeds 5-8)
- *   - 2026: 2 division winners (seeds 1-2) + 4 wildcards by record (seeds 3-6)
+ *   - 2007-2024: group winners on top, wildcards by record fill the rest
+ *   - 2026 onward (`qualifiersPerGroup: 3`): the top three in each division, no
+ *     wildcards. Each result carries `group` and `groupSeed`, and THOSE define
+ *     the bracket (2 vs 3 inside the division, then the division winner). The
+ *     league-wide `seed` is a label only: division winners 1-2, second places
+ *     3-4, third places 5-6, each pair ordered by the seeding tiebreakers.
+ *
+ * Within a group, order is record → head-to-head (mini round robin for three or
+ * more) → group record → points for, via `sortForSeeding`.
  *
  * Returns calculated seed results; does not save to the database.
  *
@@ -927,22 +959,65 @@ export async function calculatePlayoffSeeds(
     const teamMap = new Map(teams.map(t => [t.team_id, t]));
     const h2h = buildHeadToHead(games);
 
-    // Group standings for whichever structure this season used.
-    const groups: TeamRecord[][] =
+    // Group standings for whichever structure this season used, each ordered
+    // under the full tiebreaker chain.
+    const groupStandings: Record<string, TeamRecord[]> =
       structureType === 'quads' && standings.quads
-        ? Object.values(standings.quads)
+        ? standings.quads
         : structureType === 'divisions' && standings.divisions
-        ? Object.values(standings.divisions)
-        : [];
+        ? standings.divisions
+        : {};
+    const orderedGroups = Object.entries(groupStandings).map(
+      ([name, records]) => [name, sortForSeeding(records, h2h)] as const
+    );
 
-    // A group winner is the top team in its group under the full tiebreaker chain.
-    const groupWinners = new Set<number>();
-    groups.forEach(groupStandings => {
-      const ordered = sortForSeeding(groupStandings, h2h);
-      if (ordered.length > 0) {
-        groupWinners.add(ordered[0].team_id);
+    const groupOf = new Map<number, { group: string; groupSeed: number }>();
+    orderedGroups.forEach(([group, ordered]) =>
+      ordered.forEach((r, i) => groupOf.set(r.team_id, { group, groupSeed: i + 1 }))
+    );
+
+    const toSeed = (
+      record: TeamRecord,
+      seed: number,
+      isGroupWinner: boolean,
+      isWildcard: boolean
+    ): PlayoffSeedResult | null => {
+      const team = teamMap.get(record.team_id);
+      if (!team) return null;
+      const place = groupOf.get(record.team_id);
+      return {
+        seed,
+        team_id: record.team_id,
+        team,
+        teamRecord: record,
+        isDivisionWinner: isGroupWinner,
+        isWildcard,
+        group: place?.group ?? null,
+        groupSeed: place?.groupSeed ?? null,
+      };
+    };
+
+    // Top N per group, no wildcards. Seed numbers go by group place first, then
+    // the tiebreakers across groups; the bracket itself pairs within a group.
+    if (config.qualifiersPerGroup !== null) {
+      const perGroup = config.qualifiersPerGroup;
+      const seeds: PlayoffSeedResult[] = [];
+      for (let place = 0; place < perGroup; place++) {
+        const atPlace = orderedGroups
+          .map(([, ordered]) => ordered[place])
+          .filter((r): r is TeamRecord => r !== undefined);
+        sortForSeeding(atPlace, h2h).forEach(r => {
+          const s = toSeed(r, seeds.length + 1, place === 0, false);
+          if (s) seeds.push(s);
+        });
       }
-    });
+      return seeds;
+    }
+
+    // Group winners on top, ordered against each other; wildcards fill the rest.
+    const groupWinners = new Set<number>(
+      orderedGroups.filter(([, ordered]) => ordered.length > 0).map(([, ordered]) => ordered[0].team_id)
+    );
 
     const winnerRecords = sortForSeeding(
       standings.overall.filter(record => groupWinners.has(record.team_id)),
@@ -958,26 +1033,9 @@ export async function calculatePlayoffSeeds(
         : sortForSeeding(nonWinners, h2h)
     ).slice(0, remainingSpots);
 
-    const toSeed = (
-      record: TeamRecord,
-      seed: number,
-      isGroupWinner: boolean
-    ): PlayoffSeedResult | null => {
-      const team = teamMap.get(record.team_id);
-      if (!team) return null;
-      return {
-        seed,
-        team_id: record.team_id,
-        team,
-        teamRecord: record,
-        isDivisionWinner: isGroupWinner,
-        isWildcard: !isGroupWinner,
-      };
-    };
-
     const seeds = [
-      ...winnerRecords.map((r, i) => toSeed(r, i + 1, true)),
-      ...wildcardRecords.map((r, i) => toSeed(r, winnerRecords.length + i + 1, false)),
+      ...winnerRecords.map((r, i) => toSeed(r, i + 1, true, false)),
+      ...wildcardRecords.map((r, i) => toSeed(r, winnerRecords.length + i + 1, false, true)),
     ].filter((s): s is PlayoffSeedResult => s !== null);
 
     return seeds.sort((a, b) => a.seed - b.seed);
