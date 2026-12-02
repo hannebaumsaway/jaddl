@@ -495,13 +495,16 @@ export async function GET(request: Request) {
     const tiebreakerText = {
       groupRecord: `${groupLabel} record (win %)`,
       headToHead: 'Head-to-head record',
+      headToHeadPair: 'Head-to-head record (two-team ties only)',
       pointsFor: 'Total points scored',
     } as const;
     output += `1. Overall record (win %)\n`;
     config.seedingTiebreakers.forEach((key, i) => {
       output += `${i + 2}. ${tiebreakerText[key]}\n`;
     });
-    output += `\n*Head-to-head only settles a two-way tie; three or more tied teams are separated by a mini round-robin among just those teams.*\n\n`;
+    output += config.seedingTiebreakers.includes('headToHeadPair')
+      ? `\n*Head-to-head applies only when exactly two teams are still tied. Three or more teams level on record and ${groupLower} record skip it and go straight to points.*\n\n`
+      : `\n*Head-to-head only settles a two-way tie; three or more tied teams are separated by a mini round-robin among just those teams.*\n\n`;
 
     output += `---\n\n`;
     output += `*Use this data to analyze playoff scenarios, ${groupLabel.toLowerCase()} winner races, wildcard positioning, and remaining matchups that could affect qualification.*\n`;

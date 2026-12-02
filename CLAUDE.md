@@ -160,13 +160,19 @@ and Tulsa both finished 6-8, Tulsa scored more, but Mighty Boom took the quad
 The order is per season, in `getSeasonConfig`, and every ranking goes through
 one implementation, `orderByTiebreakers` in `api.ts`. It sorts by the first
 key and applies the next key only to the teams still tied. Head-to-head is
-computed among exactly those teams: for two, their series; for three or more, a
-mini round robin win pct, because pairwise h2h can be circular.
+computed among exactly those teams: for two, their series; for three or more,
+a mini round robin win pct (`headToHead`, before 2026) or nothing at all
+(`headToHeadPair`, 2026 onward, which passes the tie straight to points).
 
 - **2026 onward** (Ryan, 2026-12-02): overall record → **division record →
-  head-to-head** → points for. This is both `seedingTiebreakers` and
-  `standingsTiebreakers`. It decides the division winner and the 2nd and 3rd
-  places, which make up the whole playoff field.
+  head-to-head (two-team ties only)** → points for. When **three or more**
+  teams are level on record and division record, head-to-head is skipped
+  entirely and points decide. No mini round robin. That is the
+  `headToHeadPair` key; this order is both `seedingTiebreakers` and
+  `standingsTiebreakers`, and it decides the division winner and the 2nd and
+  3rd places, which make up the whole playoff field. It matters in practice:
+  a 6-8 three-way in the 2026 East goes to points under this rule, and to the
+  Falcons on a 3-1 mini round robin under the old one.
 - **Before 2026**: seeding (`seedingTiebreakers`) was record → head-to-head →
   group record → points. Group titles and finishing places
   (`standingsTiebreakers`) were record → group record → points, the order the

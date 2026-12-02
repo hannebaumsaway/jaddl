@@ -348,8 +348,10 @@ export interface SeasonConfig {
   /**
    * Tiebreakers applied, in order, after overall record when ordering teams
    * for seeding (within a group, between group winners, and among wildcards).
-   * Ryan set 2026 onward on 2026-12-02 as division record, then head-to-head,
-   * then points. Earlier seasons keep head-to-head ahead of group record.
+   * Ryan set 2026 onward on 2026-12-02 as division record, then head-to-head
+   * (two-team ties only; three or more go straight to points), then points.
+   * Earlier seasons keep head-to-head, mini round robin included, ahead of
+   * group record.
    */
   seedingTiebreakers: readonly SeedingTiebreaker[];
   /**
@@ -375,13 +377,18 @@ export interface SeasonConfig {
  * - `groupRecord`: division/quad win pct.
  * - `headToHead`: head-to-head among the teams still tied. For two teams that is
  *   their series; for three or more it is a mini round robin win pct among just
- *   those teams, since pairwise h2h can be circular.
+ *   those teams, since pairwise h2h can be circular. Used before 2026.
+ * - `headToHeadPair`: head-to-head ONLY when exactly two teams are still tied.
+ *   Three or more skip it and fall through to the next key. Ryan's rule for
+ *   2026 onward (2026-12-02): "In the event 3+ teams are tied in overall record
+ *   and division record, the tiebreaker skips H2H entirely and goes straight
+ *   to points for."
  * - `pointsFor`: total points.
  */
-export type SeedingTiebreaker = 'groupRecord' | 'headToHead' | 'pointsFor';
+export type SeedingTiebreaker = 'groupRecord' | 'headToHead' | 'headToHeadPair' | 'pointsFor';
 
 const H2H_FIRST: readonly SeedingTiebreaker[] = ['headToHead', 'groupRecord', 'pointsFor'];
-const GROUP_FIRST: readonly SeedingTiebreaker[] = ['groupRecord', 'headToHead', 'pointsFor'];
+const GROUP_FIRST: readonly SeedingTiebreaker[] = ['groupRecord', 'headToHeadPair', 'pointsFor'];
 const GROUP_THEN_POINTS: readonly SeedingTiebreaker[] = ['groupRecord', 'pointsFor'];
 
 export function getSeasonConfig(seasonYear: number): SeasonConfig {
@@ -600,8 +607,13 @@ export function orderByTiebreakers<T>(
   if (items.length < 2 || keys.length === 0) return items;
   const [key, ...rest] = keys;
 
+  // Pairs only: a tie of three or more passes through untouched to the next key.
+  if (key === 'headToHeadPair' && items.length > 2) {
+    return orderByTiebreakers(items, rest, view, h2h);
+  }
+
   let score: (t: T) => number;
-  if (key === 'headToHead') {
+  if (key === 'headToHead' || key === 'headToHeadPair') {
     const pct = headToHeadPct(items, view.id, h2h);
     score = t => pct.get(view.id(t)) ?? 0;
   } else {
