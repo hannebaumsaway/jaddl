@@ -13,6 +13,7 @@ import {
   type SeasonTables,
   type SeasonTotals,
   rankSeason,
+  rankGroup,
   totalGames,
   winPctOf,
 } from './tables';
@@ -233,7 +234,7 @@ export function seasonLines(
     let groupSize: number | null = null;
     if (key) {
       const members = groupMembers(h, year, key);
-      const ranked = order.filter(id => members.includes(id));
+      const ranked = rankGroup(tables, year, members);
       groupSize = ranked.length;
       const idx = ranked.indexOf(teamId);
       groupFinish = idx >= 0 ? idx + 1 : null;

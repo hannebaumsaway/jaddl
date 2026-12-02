@@ -11,7 +11,12 @@
  */
 
 import { supabase } from '../supabase/client';
-import { getSeasonConfig, countsTowardRecord } from '../supabase/api';
+import {
+  getSeasonConfig,
+  countsTowardRecord,
+  buildHeadToHead,
+  orderByTiebreakers,
+} from '../supabase/api';
 
 export interface HistoryGame {
   id: number;
@@ -175,8 +180,9 @@ function groupRecords(
 
 /**
  * Every division/quad title a team has won, by computing final standings for
- * each season. Group winner is best overall record, then group record, then
- * points for — the order calculateStandings documents. Seasons with no group
+ * each season. Group winner is best overall record, then the season's
+ * `standingsTiebreakers`: group record then points before 2026; from 2026,
+ * division record, head-to-head, then points (Ryan, 2026-12-02). Seasons with no group
  * structure are skipped, as are seasons with no games recorded.
  */
 export function computeGroupTitles(h: LeagueHistoryData): Map<number, GroupTitle[]> {
@@ -200,16 +206,25 @@ export function computeGroupTitles(h: LeagueHistoryData): Map<number, GroupTitle
     }
 
     const config = getSeasonConfig(season.year);
+    // Same tiebreaker implementation as playoff seeding. From 2026 the order
+    // is record, division record, head-to-head, points; before that, record,
+    // group record, points (see `standingsTiebreakers`).
+    const h2h = buildHeadToHead(h.games.filter(g => g.year === season.year));
 
     for (const [key, teamIds] of groups) {
       const members = teamIds.filter(id => recs.has(id));
       const groupRecs = groupRecords(h.games, season.year, members, config);
-      const ranked = members
-        .sort((a, b) => {
-          const ra = recs.get(a)!, rb = recs.get(b)!;
-          const ga = groupRecs.get(a)!, gb = groupRecs.get(b)!;
-          return winPct(rb) - winPct(ra) || winPct(gb) - winPct(ga) || rb.pf - ra.pf;
-        });
+      const ranked = orderByTiebreakers(
+        members,
+        ['record', ...config.standingsTiebreakers],
+        {
+          id: id => id,
+          record: id => winPct(recs.get(id)!),
+          groupRecord: id => winPct(groupRecs.get(id)!),
+          pointsFor: id => recs.get(id)!.pf,
+        },
+        h2h
+      );
       const winner = ranked[0];
       if (winner === undefined) continue;
       if (!out.has(winner)) out.set(winner, []);

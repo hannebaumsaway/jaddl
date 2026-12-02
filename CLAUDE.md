@@ -139,7 +139,7 @@ season is being played.
 
 ### League structure is per-season and data-driven
 
-`league_seasons.structure_type` is one of `single_league` | `divisions` | `quads`. `calculateStandings(year)` reads it to decide whether to group by divisions or quads, and `team_seasons.division_id`/`quad_id` assign teams for that year. Standings tiebreakers, in order: overall win %, then division/quad win %, then points for.
+`league_seasons.structure_type` is one of `single_league` | `divisions` | `quads`. `calculateStandings(year)` reads it to decide whether to group by divisions or quads, and `team_seasons.division_id`/`quad_id` assign teams for that year. Standings tiebreakers, in order: overall win %, then division/quad win %, then points for. From 2026 a head-to-head step sits between division record and points (see **Tiebreakers** below).
 
 **The division/quad step is load-bearing — do not skip it.** Both
 `computeGroupTitles` (briefs) and `rankSeason` (teams) originally went straight
@@ -155,9 +155,33 @@ and Tulsa both finished 6-8, Tulsa scored more, but Mighty Boom took the quad
 - **2007–2024** are configured as a 6-team field: group winners take the top seeds with byes, wildcards by record.
 - **2026 onward** (`qualifiersPerGroup: 3`): the **top three in each division** (East, West) make a 6-team field. There are no wildcards. Each division plays its own bracket: #2 vs #3 in round 1, the winner plays the division winner (who has a bye) in round 2, and the two division champions meet in the final. Ryan confirmed this on 2026-12-02. The code previously treated 2026 as two division winners plus four wildcards by record, which projected four West teams and two East. The Week 11 and Week 12 recaps shipped playoff math built on that and had to be corrected after publication.
 
-`calculatePlayoffSeeds` derives the bracket generically from however many division/quad groups the season has. With `qualifiersPerGroup` set it takes the top N of each group. Otherwise group winners take the top seeds and wildcards fill the rest. Every result carries `group` and `groupSeed` (place within the group). In a top-N season **those define the bracket**: the league-wide `seed` (winners 1–2, second places 3–4, third places 5–6) is only a label, because play never crosses divisions before the final. Seeding tiebreakers are overall record → head-to-head → division/quad record → points for. Head-to-head only orders a pair, so ties among three or more teams fall back to a mini round-robin win pct among just those teams (`resolveTie`), since pairwise h2h can be circular.
+`calculatePlayoffSeeds` derives the bracket generically from however many division/quad groups the season has. With `qualifiersPerGroup` set it takes the top N of each group. Otherwise group winners take the top seeds and wildcards fill the rest. Every result carries `group` and `groupSeed` (place within the group). In a top-N season **those define the bracket**: the league-wide `seed` (winners 1–2, second places 3–4, third places 5–6) is only a label, because play never crosses divisions before the final. ### Tiebreakers
 
-Note the standings *display* still sorts by record → division/quad record → points, without head-to-head. That's deliberate for now; the h2h chain applies to playoff seeding only.
+The order is per season, in `getSeasonConfig`, and every ranking goes through
+one implementation, `orderByTiebreakers` in `api.ts`. It sorts by the first
+key and applies the next key only to the teams still tied. Head-to-head is
+computed among exactly those teams: for two, their series; for three or more, a
+mini round robin win pct, because pairwise h2h can be circular.
+
+- **2026 onward** (Ryan, 2026-12-02): overall record → **division record →
+  head-to-head** → points for. This is both `seedingTiebreakers` and
+  `standingsTiebreakers`. It decides the division winner and the 2nd and 3rd
+  places, which make up the whole playoff field.
+- **Before 2026**: seeding (`seedingTiebreakers`) was record → head-to-head →
+  group record → points. Group titles and finishing places
+  (`standingsTiebreakers`) were record → group record → points, the order the
+  stored group trophies agree with (`pnpm dossier --verify`).
+
+Group titles and "finished Nth in the division" go through `rankGroup(tables,
+year, members)` (teams) and `computeGroupTitles` (briefs), and both read
+`standingsTiebreakers`. **Do not rank a division by filtering `rankSeason`.**
+That ordering is league-wide and has no head-to-head step, so in 2026 it put
+Tulsa above IPP (same record and division record, IPP won the game, Tulsa
+scored more) while seeding made IPP the West winner.
+
+The standings *display* (`calculateStandings`) still sorts by record →
+division/quad record → points, without head-to-head. The admin playoff export
+reorders each division's qualifiers by their seeding place for that reason.
 
 Playoff round labels come from `getPlayoffRoundLabel(round)` / `getGameWeekLabel(game)` in `api.ts` — round 1 = Quarterfinals, 2 = Semifinals, 3 = Championship, year-independent. `scores/page.tsx` previously carried four copies of a variant that special-cased 2025 as weeks 15/16/17; since playoff `week` holds the round and never exceeds 3, those branches never matched and rendered "Playoff Week 2" in the heading while the week selector said "Semifinals" for the same game.
 

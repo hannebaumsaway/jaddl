@@ -20,7 +20,7 @@ import {
   RUNNER_UP_TROPHY_ID,
   type TrophyCase,
 } from '@/types/database';
-import { type SeasonTables, rankSeason, regularSeasonSettled } from './tables';
+import { type SeasonTables, rankGroup, regularSeasonSettled } from './tables';
 import { countsTowardPoints, isPlayed } from './game-log';
 
 export interface TrophyWin {
@@ -249,8 +249,6 @@ export function computeGroupTitlesFromTables(
     if (!regularSeasonSettled(tables, season.year)) continue;
     const table = tables.byYear.get(season.year);
     if (!table) continue;
-    const order = rankSeason(table);
-    if (order.length === 0) continue;
 
     const groups = new Map<string, number[]>();
     for (const ts of h.teamSeasons) {
@@ -267,7 +265,7 @@ export function computeGroupTitlesFromTables(
     }
 
     for (const [key, members] of groups) {
-      const winner = order.find(id => members.includes(id));
+      const winner = rankGroup(tables, season.year, members)[0];
       if (winner === undefined) continue;
       if (!out.has(winner)) out.set(winner, []);
       out.get(winner)!.push({ year: season.year, groupName: h.groupNames.get(key) ?? key });

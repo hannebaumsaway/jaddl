@@ -492,10 +492,15 @@ export async function GET(request: Request) {
     }
 
     output += `### Tiebreaker Rules (seeding order):\n`;
+    const tiebreakerText = {
+      groupRecord: `${groupLabel} record (win %)`,
+      headToHead: 'Head-to-head record',
+      pointsFor: 'Total points scored',
+    } as const;
     output += `1. Overall record (win %)\n`;
-    output += `2. Head-to-head record\n`;
-    output += `3. ${groupLabel} record (win %)\n`;
-    output += `4. Total points scored\n`;
+    config.seedingTiebreakers.forEach((key, i) => {
+      output += `${i + 2}. ${tiebreakerText[key]}\n`;
+    });
     output += `\n*Head-to-head only settles a two-way tie; three or more tied teams are separated by a mini round-robin among just those teams.*\n\n`;
 
     output += `---\n\n`;

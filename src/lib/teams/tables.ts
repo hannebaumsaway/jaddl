@@ -12,7 +12,14 @@
  */
 
 import type { LeagueHistoryData } from '../briefs/history';
-import { getSeasonConfig, countsTowardRecord } from '../supabase/api';
+import {
+  getSeasonConfig,
+  countsTowardRecord,
+  buildHeadToHead,
+  orderByTiebreakers,
+  type HeadToHead,
+  type TiebreakView,
+} from '../supabase/api';
 import { countsTowardPoints, isPlayed } from './game-log';
 
 export interface SeasonTotals {
@@ -86,6 +93,8 @@ export interface SeasonTables {
   deepestRound: Map<string, number>;
   playoffShape: Map<number, PlayoffShape>;
   progress: Map<number, SeasonProgress>;
+  /** year -> head-to-head wins, built exactly as playoff seeding builds them. */
+  headToHead: Map<number, HeadToHead>;
   years: number[];
 }
 
@@ -225,11 +234,20 @@ export function buildSeasonTables(h: LeagueHistoryData): SeasonTables {
     });
   }
 
+  const gamesByYear = new Map<number, typeof h.games>();
+  for (const g of h.games) {
+    if (!gamesByYear.has(g.year)) gamesByYear.set(g.year, []);
+    gamesByYear.get(g.year)!.push(g);
+  }
+  const headToHead = new Map<number, HeadToHead>();
+  for (const [year, games] of gamesByYear) headToHead.set(year, buildHeadToHead(games));
+
   return {
     byYear,
     deepestRound,
     playoffShape,
     progress,
+    headToHead,
     years: [...byYear.keys()].sort((a, b) => a - b),
   };
 }
@@ -267,5 +285,32 @@ export function rankSeason(table: Map<number, SeasonTotals>): number[] {
           winPctOf(a.groupWins, a.groupLosses, a.groupTies) ||
         b.pointsFor - a.pointsFor
     )
+    .map(t => t.teamId);
+}
+
+const TOTALS_VIEW: TiebreakView<SeasonTotals> = {
+  id: t => t.teamId,
+  record: t => winPctOf(t.wins, t.losses, t.ties),
+  groupRecord: t => winPctOf(t.groupWins, t.groupLosses, t.groupTies),
+  pointsFor: t => t.pointsFor,
+};
+
+/**
+ * One division/quad's final table, best first: overall record, then the
+ * season's `standingsTiebreakers`. Before 2026 that is group record then
+ * points, the same order `rankSeason` gives. From 2026 it puts head-to-head
+ * between group record and points, computed among the tied group-mates only,
+ * because that table decides the playoff field and must agree with
+ * `calculatePlayoffSeeds`. Use this, not `rankSeason` filtered by members, for
+ * a group title or a "finished 3rd in the division" claim.
+ */
+export function rankGroup(tables: SeasonTables, year: number, members: number[]): number[] {
+  const table = tables.byYear.get(year);
+  if (!table) return [];
+  const rows = members
+    .map(id => table.get(id))
+    .filter((t): t is SeasonTotals => t !== undefined && totalGames(t) > 0);
+  const keys = ['record', ...getSeasonConfig(year).standingsTiebreakers] as const;
+  return orderByTiebreakers(rows, keys, TOTALS_VIEW, tables.headToHead.get(year) ?? new Map())
     .map(t => t.teamId);
 }

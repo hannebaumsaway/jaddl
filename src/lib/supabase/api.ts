@@ -345,6 +345,21 @@ export interface SeasonConfig {
   qualifiersPerGroup: number | null;
   /** How wildcards are ranked; null when the season has none. */
   wildcardRule: 'points' | 'record' | null;
+  /**
+   * Tiebreakers applied, in order, after overall record when ordering teams
+   * for seeding (within a group, between group winners, and among wildcards).
+   * Ryan set 2026 onward on 2026-12-02 as division record, then head-to-head,
+   * then points. Earlier seasons keep head-to-head ahead of group record.
+   */
+  seedingTiebreakers: readonly SeedingTiebreaker[];
+  /**
+   * Tiebreakers, after overall record, that rank a group's FINAL table — who
+   * won the division and who finished 2nd or 3rd — in briefs and dossiers.
+   * Before 2026 this is group record then points, the order the league used
+   * (validated against the stored group trophies by `pnpm dossier --verify`).
+   * From 2026 the table decides the playoff field, so it matches seeding.
+   */
+  standingsTiebreakers: readonly SeedingTiebreaker[];
   regularSeasonWeeks: number;
   /**
    * Regular-season weeks whose games do NOT count toward W-L-T. Points still
@@ -355,6 +370,19 @@ export interface SeasonConfig {
    */
   recordExcludesWeeks: number[];
 }
+
+/**
+ * - `groupRecord`: division/quad win pct.
+ * - `headToHead`: head-to-head among the teams still tied. For two teams that is
+ *   their series; for three or more it is a mini round robin win pct among just
+ *   those teams, since pairwise h2h can be circular.
+ * - `pointsFor`: total points.
+ */
+export type SeedingTiebreaker = 'groupRecord' | 'headToHead' | 'pointsFor';
+
+const H2H_FIRST: readonly SeedingTiebreaker[] = ['headToHead', 'groupRecord', 'pointsFor'];
+const GROUP_FIRST: readonly SeedingTiebreaker[] = ['groupRecord', 'headToHead', 'pointsFor'];
+const GROUP_THEN_POINTS: readonly SeedingTiebreaker[] = ['groupRecord', 'pointsFor'];
 
 export function getSeasonConfig(seasonYear: number): SeasonConfig {
   // Verified against the games table: 2007-2020 ran 13-week regular seasons,
@@ -367,6 +395,8 @@ export function getSeasonConfig(seasonYear: number): SeasonConfig {
       usesPods: true,
       qualifiersPerGroup: null,
       wildcardRule: 'points',
+      seedingTiebreakers: H2H_FIRST,
+      standingsTiebreakers: GROUP_THEN_POINTS,
       regularSeasonWeeks,
       recordExcludesWeeks: [14],
     };
@@ -377,6 +407,8 @@ export function getSeasonConfig(seasonYear: number): SeasonConfig {
       usesPods: false,
       qualifiersPerGroup: 3,
       wildcardRule: null,
+      seedingTiebreakers: GROUP_FIRST,
+      standingsTiebreakers: GROUP_FIRST,
       regularSeasonWeeks,
       recordExcludesWeeks: [],
     };
@@ -386,6 +418,8 @@ export function getSeasonConfig(seasonYear: number): SeasonConfig {
     usesPods: false,
     qualifiersPerGroup: null,
     wildcardRule: 'record',
+    seedingTiebreakers: H2H_FIRST,
+    standingsTiebreakers: GROUP_THEN_POINTS,
     regularSeasonWeeks,
     recordExcludesWeeks: [],
   };
@@ -492,9 +526,12 @@ function getGroupWinPct(record: TeamRecord): number {
 }
 
 /** Head-to-head wins keyed `${winnerId}:${loserId}`, regular season only. */
-type HeadToHead = Map<string, number>;
+export type HeadToHead = Map<string, number>;
 
-function buildHeadToHead(games: Game[]): HeadToHead {
+type HeadToHeadGame = Pick<Game, 'playoffs' | 'home_team_id' | 'away_team_id' | 'home_score' | 'away_score'>;
+
+/** Pass one season's games; regular-season, decisive games only. */
+export function buildHeadToHead(games: HeadToHeadGame[]): HeadToHead {
   const h2h: HeadToHead = new Map();
 
   games.forEach(game => {
@@ -511,81 +548,95 @@ function buildHeadToHead(games: Game[]): HeadToHead {
   return h2h;
 }
 
-/** Fallback chain once record and head-to-head are exhausted. */
-function compareGroupThenPoints(a: TeamRecord, b: TeamRecord): number {
-  const aGroup = getGroupWinPct(a);
-  const bGroup = getGroupWinPct(b);
-  if (aGroup !== bGroup) return bGroup - aGroup;
-  return b.points_for - a.points_for;
+/** How `orderByTiebreakers` reads each tiebreaker off whatever shape it ranks. */
+export interface TiebreakView<T> {
+  id: (t: T) => number;
+  /** Overall win pct. */
+  record: (t: T) => number;
+  /** Division/quad win pct. */
+  groupRecord: (t: T) => number;
+  pointsFor: (t: T) => number;
 }
 
 /**
- * Break a tie among teams with identical overall records.
- *
- * Head-to-head is only a valid ordering for a pair, so for three or more tied
- * teams we fall back to a mini round-robin win pct among just those teams —
- * the standard resolution, since pairwise h2h can be circular (A beat B, B beat
- * C, C beat A) and would make the sort order depend on input order.
+ * Mini round robin win pct among `tied`, using only games between them. For a
+ * pair this is simply their head-to-head series. A team with no games against
+ * the others scores 0.
  */
-function resolveTie(tied: TeamRecord[], h2h: HeadToHead): TeamRecord[] {
-  if (tied.length < 2) return tied;
-
-  if (tied.length === 2) {
-    const [a, b] = tied;
-    const aWins = h2h.get(`${a.team_id}:${b.team_id}`) || 0;
-    const bWins = h2h.get(`${b.team_id}:${a.team_id}`) || 0;
-    if (aWins !== bWins) return aWins > bWins ? [a, b] : [b, a];
-    return [...tied].sort(compareGroupThenPoints);
-  }
-
-  const mini = new Map<number, { wins: number; losses: number }>();
-  tied.forEach(t => mini.set(t.team_id, { wins: 0, losses: 0 }));
-
-  for (let i = 0; i < tied.length; i++) {
-    for (let j = i + 1; j < tied.length; j++) {
-      const a = tied[i].team_id;
-      const b = tied[j].team_id;
-      const aWins = h2h.get(`${a}:${b}`) || 0;
-      const bWins = h2h.get(`${b}:${a}`) || 0;
-      mini.get(a)!.wins += aWins;
-      mini.get(a)!.losses += bWins;
-      mini.get(b)!.wins += bWins;
-      mini.get(b)!.losses += aWins;
-    }
-  }
-
-  const miniPct = (teamId: number): number => {
-    const m = mini.get(teamId)!;
-    const total = m.wins + m.losses;
-    return total > 0 ? m.wins / total : 0;
-  };
-
-  return [...tied].sort((a, b) => {
-    const diff = miniPct(b.team_id) - miniPct(a.team_id);
-    if (diff !== 0) return diff;
-    return compareGroupThenPoints(a, b);
+function headToHeadPct<T>(tied: T[], id: (t: T) => number, h2h: HeadToHead): Map<number, number> {
+  const pct = new Map<number, number>();
+  tied.forEach(a => {
+    let wins = 0;
+    let losses = 0;
+    tied.forEach(b => {
+      if (id(a) === id(b)) return;
+      wins += h2h.get(`${id(a)}:${id(b)}`) || 0;
+      losses += h2h.get(`${id(b)}:${id(a)}`) || 0;
+    });
+    pct.set(id(a), wins + losses > 0 ? wins / (wins + losses) : 0);
   });
+  return pct;
 }
 
-/**
- * Order teams for playoff seeding: overall record, then head-to-head, then
- * division/quad record, then total points.
- */
-export function sortForSeeding(records: TeamRecord[], h2h: HeadToHead): TeamRecord[] {
-  const byRecord = [...records].sort((a, b) => b.win_percentage - a.win_percentage);
-  const ordered: TeamRecord[] = [];
+export type TieKey = 'record' | SeedingTiebreaker;
 
+/**
+ * Order `items` by the first key, then break each remaining tie with the next
+ * key, applied only to the teams still tied. Head-to-head is computed among
+ * exactly those teams, which is why this partitions rather than chaining one
+ * comparator: a comparator would compare head-to-head pairwise, which can be
+ * circular and makes the order depend on input order. Ties that survive every
+ * key keep their input order.
+ *
+ * This is the one implementation of the league's tiebreakers; seeding, briefs
+ * and team dossiers all rank through it so they cannot name different winners.
+ */
+export function orderByTiebreakers<T>(
+  items: T[],
+  keys: readonly TieKey[],
+  view: TiebreakView<T>,
+  h2h: HeadToHead
+): T[] {
+  if (items.length < 2 || keys.length === 0) return items;
+  const [key, ...rest] = keys;
+
+  let score: (t: T) => number;
+  if (key === 'headToHead') {
+    const pct = headToHeadPct(items, view.id, h2h);
+    score = t => pct.get(view.id(t)) ?? 0;
+  } else {
+    score = view[key];
+  }
+
+  const sorted = [...items].sort((a, b) => score(b) - score(a));
+  const ordered: T[] = [];
   let i = 0;
-  while (i < byRecord.length) {
+  while (i < sorted.length) {
     let j = i;
-    while (j + 1 < byRecord.length && byRecord[j + 1].win_percentage === byRecord[i].win_percentage) {
-      j++;
-    }
-    ordered.push(...resolveTie(byRecord.slice(i, j + 1), h2h));
+    while (j + 1 < sorted.length && score(sorted[j + 1]) === score(sorted[i])) j++;
+    ordered.push(...orderByTiebreakers(sorted.slice(i, j + 1), rest, view, h2h));
     i = j + 1;
   }
-
   return ordered;
+}
+
+const TEAM_RECORD_VIEW: TiebreakView<TeamRecord> = {
+  id: t => t.team_id,
+  record: t => t.win_percentage,
+  groupRecord: getGroupWinPct,
+  pointsFor: t => t.points_for,
+};
+
+/**
+ * Order teams for playoff seeding: overall record, then the season's
+ * `seedingTiebreakers` in order (see `getSeasonConfig`).
+ */
+export function sortForSeeding(
+  records: TeamRecord[],
+  h2h: HeadToHead,
+  tiebreakers: readonly SeedingTiebreaker[]
+): TeamRecord[] {
+  return orderByTiebreakers(records, ['record', ...tiebreakers], TEAM_RECORD_VIEW, h2h);
 }
 
 // Standings calculation
@@ -923,8 +974,9 @@ export async function hasRecordedPlayoffs(seasonYear: number): Promise<boolean> 
  *     league-wide `seed` is a label only: division winners 1-2, second places
  *     3-4, third places 5-6, each pair ordered by the seeding tiebreakers.
  *
- * Within a group, order is record → head-to-head (mini round robin for three or
- * more) → group record → points for, via `sortForSeeding`.
+ * Order within a group (and between groups for the seed label) is overall
+ * record, then `config.seedingTiebreakers`: for 2026 onward division record →
+ * head-to-head → points; before that head-to-head → group record → points.
  *
  * Returns calculated seed results; does not save to the database.
  *
@@ -968,7 +1020,7 @@ export async function calculatePlayoffSeeds(
         ? standings.divisions
         : {};
     const orderedGroups = Object.entries(groupStandings).map(
-      ([name, records]) => [name, sortForSeeding(records, h2h)] as const
+      ([name, records]) => [name, sortForSeeding(records, h2h, config.seedingTiebreakers)] as const
     );
 
     const groupOf = new Map<number, { group: string; groupSeed: number }>();
@@ -1006,7 +1058,7 @@ export async function calculatePlayoffSeeds(
         const atPlace = orderedGroups
           .map(([, ordered]) => ordered[place])
           .filter((r): r is TeamRecord => r !== undefined);
-        sortForSeeding(atPlace, h2h).forEach(r => {
+        sortForSeeding(atPlace, h2h, config.seedingTiebreakers).forEach(r => {
           const s = toSeed(r, seeds.length + 1, place === 0, false);
           if (s) seeds.push(s);
         });
@@ -1021,7 +1073,8 @@ export async function calculatePlayoffSeeds(
 
     const winnerRecords = sortForSeeding(
       standings.overall.filter(record => groupWinners.has(record.team_id)),
-      h2h
+      h2h,
+      config.seedingTiebreakers
     );
 
     const remainingSpots = Math.max(0, config.playoffTeams - winnerRecords.length);
@@ -1030,7 +1083,7 @@ export async function calculatePlayoffSeeds(
     const wildcardRecords = (
       config.wildcardRule === 'points'
         ? [...nonWinners].sort((a, b) => b.points_for - a.points_for)
-        : sortForSeeding(nonWinners, h2h)
+        : sortForSeeding(nonWinners, h2h, config.seedingTiebreakers)
     ).slice(0, remainingSpots);
 
     const seeds = [
