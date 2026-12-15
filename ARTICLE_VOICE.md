@@ -51,6 +51,14 @@ to arrive at the game.
 `## Wonder Twin powers: activate! Form of…dog shit`. The subhead is a bit, not a
 label.
 
+**Holistic stakes piece.** When the week is about playoff positions (the last
+regular-season week, a clinching week), Ryan wants one conversational story of
+every result that mattered, told race by race, **not** a six-game roundup with
+a section per game. The 2015 "Millennium miracle!" piece is the model: it
+follows the night in the order it happened and builds suspense to the
+deciding play. Games with no stakes get a line or nothing. Joke subheads
+are fine; score headers are not.
+
 ## Length
 
 **Target 850–1,150 words for a weekly roundup.** That is what the 2026 column
@@ -145,6 +153,12 @@ Use the league's own vocabulary. It is in the database:
   name; some go by a nickname and both are fair game — Peter is Pete, Nathan is
   Nate (his team is literally *Nate's Dinos or Whoever*). Lannie is already the
   nickname. Use whichever reads better in the sentence.
+- **Team names more often than owner names.** Owners are for color and
+  quotes. The team carries the sentence: "the Falcons outscored the 'Shanks",
+  not "Ian outscored Ryan".
+- **Boom, never "the Boom".** The Mighty Boom is "Boom" in running prose
+  ("beat Boom", "Boom gets the bye"). Every other team takes its usual
+  article (the Falcons, the Bensons, the 'Shanks).
 
 ## Devices
 
@@ -161,6 +175,14 @@ Use the league's own vocabulary. It is in the database:
   shooting for history?"
 - **Subtitles are throwaway jokes**, not summaries — "That's a play on words up
   there."
+- **Color the numbers; don't recite them.** Exact figures are for the joke
+  or the hinge (lost by half a point). Everywhere else, translate them into
+  hyperbole: "the Falcons outscored the 'Shanks by a shitload", not "by 155.60,
+  2,093.35 to 1,937.75". When the exact figure is still worth having, a
+  parenthetical will hold it: "(155.60 points, for the accountants.)"
+- **Don't go back to the same well.** A phrase or bit that carried a recent
+  piece (Week 12's "six chairs") is spent. Read the last two or three
+  articles before writing and don't reuse their hooks.
 
 ## Do not
 
