@@ -157,7 +157,8 @@ Use the league's own vocabulary. It is in the database:
   quotes. The team carries the sentence: "the Falcons outscored the 'Shanks",
   not "Ian outscored Ryan".
 - **Boom, never "the Boom".** The Mighty Boom is "Boom" in running prose
-  ("beat Boom", "Boom gets the bye"). Every other team takes its usual
+  ("beat Boom", "Boom gets the bye"), and that holds with a year attached too:
+  "Boom, in 2022" or "2022's Boom", never "the 2022 Boom". Every other team takes its usual
   article (the Falcons, the Bensons, the 'Shanks).
 
 ## Devices
