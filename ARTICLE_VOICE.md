@@ -128,6 +128,10 @@ Quotes attributed to real NFL players must be real or omitted.
 
 Use the league's own vocabulary. It is in the database:
 
+- **"The JADDL" when the name ends the phrase.** A bare "JADDL" works only
+  with a noun after it: "the most toxic locker room in the JADDL", but "in JADDL
+  history". Never write "in JADDL" with nothing after it. `voice-check.ts` does
+  not catch this.
 - **Court-Ordered Limousine** — the championship trophy. The title game itself
   is the **Jared Bowl**; losing it earns the **Surrendered Keys**.
 - **Jared's Goblet** is a *division/quad* title, not the championship — 40 rows
