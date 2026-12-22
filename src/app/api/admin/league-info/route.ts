@@ -13,8 +13,8 @@ export async function GET() {
       league: leagueInfo,
       users: users,
       nflState: nflState,
-      currentSeason: nflState?.season || new Date().getFullYear(),
-      currentWeek: nflState?.week || 1
+      currentSeason: Number(nflState?.season) || new Date().getFullYear(),
+      currentWeek: Number(nflState?.week) || 1
     });
   } catch (error) {
     console.error('Error fetching league info:', error);

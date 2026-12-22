@@ -14,7 +14,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { year, week } = await request.json();
+    // Sleeper reports its season as a string and the admin form passes that
+    // straight through, so coerce here before anything compares years.
+    const body = await request.json();
+    const year = Number(body.year);
+    const week = Number(body.week);
 
     if (!year || !week) {
       return NextResponse.json(
@@ -23,7 +27,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (week < 1 || week > 18) {
+    if (!Number.isInteger(week) || week < 1 || week > 18) {
       return NextResponse.json(
         { error: 'Week must be between 1 and 18' },
         { status: 400 }
