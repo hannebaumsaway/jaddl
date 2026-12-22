@@ -69,14 +69,16 @@ export async function insertGames(games: Game[]): Promise<{ success: boolean; er
 }
 
 /**
- * Check if games already exist for a given week/year
+ * Check if games already exist for a given week/year. For playoff games `week`
+ * is the round, so the flag is needed to tell round 1 from week 1.
  */
-export async function checkGamesExist(year: number, week: number): Promise<boolean> {
+export async function checkGamesExist(year: number, week: number, playoffs = false): Promise<boolean> {
   try {
     const { data, error } = await (supabase.from('games') as any)
       .select('id')
       .eq('year', year)
       .eq('week', week)
+      .eq('playoffs', playoffs)
       .limit(1);
 
     if (error) {

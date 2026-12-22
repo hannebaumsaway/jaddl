@@ -34,7 +34,8 @@ export interface SleeperMatchup {
   starters: string[];
   roster_id: number;
   players: string[];
-  matchup_id: number;
+  /** Null for a team with no game that week: a playoff bye, or eliminated. */
+  matchup_id: number | null;
   points: number;
   custom_points?: number;
 }
@@ -47,6 +48,32 @@ export interface SleeperLeague {
   season_type: string;
   league_id: string;
   name: string;
+  settings?: {
+    /** NFL week the playoffs begin. */
+    playoff_week_start?: number;
+    /** 0 = every round is a single week. */
+    playoff_round_type?: number;
+  };
+}
+
+/** Where a bracket slot is filled from: the winner or loser of match `m`. */
+export interface SleeperBracketSource {
+  w?: number;
+  l?: number;
+}
+
+export interface SleeperBracketMatch {
+  /** Round, from 1. */
+  r: number;
+  /** Match id, unique within the bracket. */
+  m: number;
+  /** Roster ids; null until the earlier round decides them. */
+  t1: number | null;
+  t2: number | null;
+  t1_from?: SleeperBracketSource;
+  t2_from?: SleeperBracketSource;
+  /** Finishing place at stake: 1 = the title game. Absent on earlier rounds. */
+  p?: number;
 }
 
 export interface SleeperUser {
@@ -109,6 +136,49 @@ export async function getMatchups(week: number): Promise<SleeperMatchup[]> {
 }
 
 /**
+ * Fetch the championship-side bracket.
+ *
+ * Sleeper calls this "winners_bracket", but it is NOT only championship games:
+ * it also holds placement games between teams that already lost. Pass it through
+ * `getChampionshipMatches` before using it.
+ */
+export async function getWinnersBracket(): Promise<SleeperBracketMatch[]> {
+  try {
+    const response = await fetch(`${SLEEPER_BASE_URL}/league/${getLeagueId()}/winners_bracket`);
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+    return (await response.json()) || [];
+  } catch (error) {
+    console.error('Error fetching winners bracket:', error);
+    return [];
+  }
+}
+
+/**
+ * The matches that lead to the title, and nothing else.
+ *
+ * Walks back from the title game (`p === 1`) through "winner of" links. Testing
+ * `p` alone is not enough: in 2025's eight-team bracket the two round-2 games
+ * between first-round losers carry no `p` at all.
+ */
+export function getChampionshipMatches(bracket: SleeperBracketMatch[]): SleeperBracketMatch[] {
+  const byId = new Map(bracket.map(match => [match.m, match]));
+  const found = new Map<number, SleeperBracketMatch>();
+
+  const visit = (match: SleeperBracketMatch | undefined) => {
+    if (!match || found.has(match.m)) return;
+    found.set(match.m, match);
+    for (const source of [match.t1_from, match.t2_from]) {
+      if (source?.w != null) visit(byId.get(source.w));
+    }
+  };
+  visit(bracket.find(match => match.p === 1));
+
+  return [...found.values()].sort((a, b) => a.r - b.r || a.m - b.m);
+}
+
+/**
  * Get NFL state to determine current season and week
  */
 export async function getNFLState(): Promise<any> {
@@ -145,6 +215,9 @@ export function processMatchupsIntoGames(matchups: SleeperMatchup[]): Array<{
 
   // Group matchups by matchup_id
   const matchupGroups = matchups.reduce((groups, matchup) => {
+    // No matchup_id means no game. Grouping these would pair two bye teams
+    // into a game that was never played.
+    if (matchup.matchup_id == null) return groups;
     if (!groups[matchup.matchup_id]) {
       groups[matchup.matchup_id] = [];
     }

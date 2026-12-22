@@ -199,7 +199,16 @@ Override deliberately and only for planning: `calculatePlayoffSeeds(year, { allo
 
 ### Playoff games are stored as rounds, not weeks
 
-Every season since 2007 records playoff games with `playoffs = true` and `week` as the **round** (1 = quarterfinal, 2 = semifinal, 3 = championship) — not the NFL week. A season therefore has regular-season weeks 1–14 *and* playoff weeks 1–3. `importWeekScores` only writes regular-season games and refuses weeks past `regularSeasonWeeks`; playoff results are entered separately.
+Every season since 2007 records playoff games with `playoffs = true` and `week` as the **round** (1 = quarterfinal, 2 = semifinal, 3 = championship) — not the NFL week. A season therefore has regular-season weeks 1–14 *and* playoff weeks 1–3. `importWeekScores` takes an NFL week: past `regularSeasonWeeks` it converts to a round and writes `playoffs = true`.
+
+**Playoff imports take championship bracket games only.** The league ignores
+Sleeper's consolation games. The weekly matchups feed mixes both brackets with
+no marker, and Sleeper's `winners_bracket` itself contains placement games, some
+with no `p` field (2025's round 2). `getChampionshipMatches` therefore walks back
+from the title game through winner links; do not replace it with a `p` filter.
+The import refuses a week that is not over, a year that is not the connected
+league's, and a bracket whose teams are not set. Playoff weeks award no Briefly
+Badass.
 
 This used to corrupt streaks: `calculateStandings` sorted *all* of a season's games by `week` when walking back for the current streak, so playoff rounds landed among early regular-season weeks. Both that and the Week-14 problem are fixed — everything that derives a record now filters through `countsTowardRecord(game, config)`, which drops playoff games and any week in `config.recordExcludesWeeks`. **Any new code computing a record, streak or tiebreak must use that predicate**, or the columns will silently disagree again.
 

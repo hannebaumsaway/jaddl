@@ -125,7 +125,7 @@ export function ScoreImport() {
     }
   };
 
-  const weekOptions = Array.from({ length: 18 }, (_, i) => i + 1);
+  const weekOptions = Array.from({ length: 17 }, (_, i) => i + 1);
   const yearOptions = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() + i);
 
   if (isLoading) {
@@ -218,7 +218,7 @@ export function ScoreImport() {
             Import Scores
           </CardTitle>
           <CardDescription>
-            Import weekly scores from Sleeper and award Briefly Badass trophies
+            Import weekly scores from Sleeper and award Briefly Badass trophies. Playoff weeks import championship bracket games only, with no trophy.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

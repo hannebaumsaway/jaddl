@@ -2,10 +2,17 @@
  * Main service for importing Sleeper scores and awarding trophies
  */
 
-import { getMatchups, processMatchupsIntoGames } from './api';
+import {
+  getChampionshipMatches,
+  getLeagueInfo,
+  getMatchups,
+  getNFLState,
+  getWinnersBracket,
+  processMatchupsIntoGames,
+} from './api';
 import { getTeamIdFromRosterId } from './mapping';
-import { insertGames, checkGamesExist, getHighestScoringTeam, awardTrophy, getTeamName } from '../supabase/games';
-import { getSeasonConfig } from '../supabase/api';
+import { insertGames, checkGamesExist, getHighestScoringTeam, awardTrophy, getTeamName, type Game } from '../supabase/games';
+import { getPlayoffRoundLabel, getSeasonConfig } from '../supabase/api';
 
 export interface ImportResult {
   success: boolean;
@@ -21,25 +28,141 @@ export interface ImportResult {
 }
 
 /**
- * Import scores for a specific week and year
+ * Work out the championship games played in one NFL playoff week. Reads Sleeper
+ * only and writes nothing.
+ *
+ * The league ignores Sleeper's consolation games, and the weekly matchups feed
+ * does not say which bracket a game belongs to, so the bracket decides which
+ * games count and the feed only supplies scores. Anything that does not line up
+ * is refused outright: a partial round could not be completed by re-importing.
+ */
+export async function buildPlayoffGames(
+  year: number,
+  week: number
+): Promise<{ round: number; games: Game[] } | { error: string }> {
+  const [league, nflState, bracket, matchups] = await Promise.all([
+    getLeagueInfo(),
+    getNFLState(),
+    getWinnersBracket(),
+    getMatchups(week),
+  ]);
+
+  if (!league || !nflState) {
+    return { error: 'Could not reach Sleeper' };
+  }
+  if (Number(league.season) !== year) {
+    return { error: `The connected Sleeper league is for ${league.season}, not ${year}` };
+  }
+
+  const startWeek = league.settings?.playoff_week_start;
+  if (!startWeek) {
+    return { error: 'Sleeper has no playoff start week for this league' };
+  }
+  if (league.settings?.playoff_round_type) {
+    return { error: 'Sleeper is set to multi-week playoff rounds, which this import does not support' };
+  }
+
+  // Imported rounds cannot be re-imported, so a week still being played would
+  // be stuck with partial scores.
+  const weekIsOver =
+    Number(nflState.season) > year ||
+    nflState.season_type === 'post' ||
+    (nflState.season_type === 'regular' && Number(nflState.week) > week);
+  if (!weekIsOver) {
+    return { error: `Week ${week} is not over yet` };
+  }
+
+  const round = week - startWeek + 1;
+  const matches = getChampionshipMatches(bracket).filter(match => match.r === round);
+  if (matches.length === 0) {
+    return { error: `Sleeper's championship bracket has no games in week ${week}` };
+  }
+
+  const weekGames = processMatchupsIntoGames(matchups);
+  const games: Game[] = [];
+  for (const match of matches) {
+    if (match.t1 == null || match.t2 == null) {
+      return { error: `Sleeper has not filled in the ${getPlayoffRoundLabel(round)} bracket yet` };
+    }
+
+    const teams = [match.t1, match.t2];
+    const game = weekGames.find(
+      g => teams.includes(g.away_roster_id) && teams.includes(g.home_roster_id)
+    );
+    if (!game) {
+      return {
+        error: `Rosters ${match.t1} and ${match.t2} meet in the bracket but not in Sleeper's week ${week} matchups`,
+      };
+    }
+
+    const awayTeamId = getTeamIdFromRosterId(game.away_roster_id);
+    const homeTeamId = getTeamIdFromRosterId(game.home_roster_id);
+    if (!awayTeamId || !homeTeamId) {
+      return { error: `Unknown roster IDs: ${game.away_roster_id}, ${game.home_roster_id}` };
+    }
+
+    games.push({
+      year,
+      week: round,
+      playoffs: true,
+      away_team_id: awayTeamId,
+      home_team_id: homeTeamId,
+      away_score: game.away_score,
+      home_score: game.home_score,
+    });
+  }
+
+  return { round, games };
+}
+
+/**
+ * Import one playoff week. No Briefly Badass: that is a regular-season award.
+ */
+async function importPlayoffWeek(year: number, week: number): Promise<ImportResult> {
+  const built = await buildPlayoffGames(year, week);
+  if ('error' in built) {
+    return { success: false, message: built.error, error: built.error };
+  }
+
+  const label = getPlayoffRoundLabel(built.round);
+  if (await checkGamesExist(year, built.round, true)) {
+    return {
+      success: false,
+      message: `${year} ${label} games already exist in the database`,
+      error: 'Games already exist',
+    };
+  }
+
+  const inserted = await insertGames(built.games);
+  if (!inserted.success) {
+    return {
+      success: false,
+      message: `Failed to insert games: ${inserted.error}`,
+      error: inserted.error,
+    };
+  }
+
+  return {
+    success: true,
+    message: `Successfully imported ${inserted.insertedCount} championship bracket games for the ${year} ${label} (NFL week ${week})`,
+    gamesImported: inserted.insertedCount,
+  };
+}
+
+/**
+ * Import scores for a specific week and year. Weeks past the regular season
+ * import as playoff rounds.
  */
 export async function importWeekScores(
   year: number,
   week: number
 ): Promise<ImportResult> {
   try {
-    // Playoff results are recorded as rounds (week 1/2/3 with playoffs=true),
-    // not as NFL weeks, so importing week 15+ here would write rows that break
-    // that convention and corrupt standings.
+    // Weeks past the regular season are playoff weeks, which are stored by
+    // round and take only championship bracket games.
     const { regularSeasonWeeks } = getSeasonConfig(year);
     if (week > regularSeasonWeeks) {
-      return {
-        success: false,
-        message:
-          `Week ${week} is past the ${year} regular season (weeks 1-${regularSeasonWeeks}). ` +
-          `Playoff games are stored as rounds 1-3 with playoffs=true and must be entered separately.`,
-        error: 'Week is outside the regular season',
-      };
+      return await importPlayoffWeek(year, week);
     }
 
     // Check if games already exist for this week
@@ -81,10 +204,6 @@ export async function importWeekScores(
         throw new Error(`Unknown roster IDs: ${sleeperGame.away_roster_id}, ${sleeperGame.home_roster_id}`);
       }
 
-      // Weeks up to the season's regular-season length import as regular-season
-      // games. Playoff games are never stored by NFL week (see the round
-      // convention noted in getSeasonConfig), so this importer only ever writes
-      // playoffs=false and refuses weeks past the regular season above.
       return {
         year,
         week,

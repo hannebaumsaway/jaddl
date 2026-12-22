@@ -330,8 +330,8 @@ export async function getWeeklyMatchups(
  * `regularSeasonWeeks` is the last NFL week imported as a regular-season game.
  * Playoff games are NOT stored by NFL week — every season since 2007 records them
  * as rounds (week 1 = quarterfinal, 2 = semifinal, 3 = championship) with
- * playoffs=true, so they are entered separately rather than through the weekly
- * Sleeper import.
+ * playoffs=true. The Sleeper import converts weeks past this into rounds and
+ * takes championship bracket games only.
  */
 export interface SeasonConfig {
   playoffTeams: number;
