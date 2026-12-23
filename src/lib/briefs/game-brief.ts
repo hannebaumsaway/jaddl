@@ -408,6 +408,10 @@ export async function buildGameBrief(params: BuildBriefParams): Promise<GameBrie
   // the 2025 champion as 1-1 with a two-game losing streak. Playoff briefs
   // therefore carry the FULL regular-season record, which playoffs never change.
   const cutoff = isPlayoff ? Number.MAX_SAFE_INTEGER : week;
+  // Sleeper and ESPN know only NFL weeks: round 1 is the week after the regular
+  // season ends. Precedent for a playoff team is its finished regular season.
+  const nflWeekNumber = isPlayoff ? seasonConfig.regularSeasonWeeks + week : week;
+  const recordWeek = isPlayoff ? seasonConfig.regularSeasonWeeks : week;
 
   const side = (id: number, score: number): BriefTeamSide => {
     const t = teams.get(id);
@@ -440,8 +444,11 @@ export async function buildGameBrief(params: BuildBriefParams): Promise<GameBrie
   let bw = 0, bl = 0, ties = 0;
   for (const m of ((allMeetings || []) as unknown as GameRow[])) {
     if (m.home_score === null || m.away_score === null) continue;
-    // Everything strictly before this game, by (year, then week).
-    const isEarlier = m.year < year || (m.year === year && m.week < week);
+    // Everything strictly before this game. Within a season the playoffs follow
+    // every regular-season week, and only then do week numbers compare.
+    const isEarlier = m.year < year || (m.year === year && (
+      !!m.playoffs === isPlayoff ? m.week < week : isPlayoff
+    ));
     if (!isEarlier) continue;
     const winnerIsHome = m.home_team_id === winnerId;
     const wS = winnerIsHome ? m.home_score : m.away_score;
@@ -483,12 +490,12 @@ export async function buildGameBrief(params: BuildBriefParams): Promise<GameBrie
     // Owner names are a nicety; never fail the brief for them.
   }
   const leagueId = params.sleeperLeagueId;
-  if (leagueId && !isPlayoff) {
+  if (leagueId) {
     try {
       const seasonLeagueId = await findLeagueIdForSeason(year, leagueId);
       if (seasonLeagueId) {
         const matchups = (await fetch(
-          `${SLEEPER}/league/${seasonLeagueId}/matchups/${week}`
+          `${SLEEPER}/league/${seasonLeagueId}/matchups/${nflWeekNumber}`
         ).then(r => r.json())) as SleeperMatchupRaw[];
 
         // Attach by score rather than a hand-written roster map, so a
@@ -517,15 +524,13 @@ export async function buildGameBrief(params: BuildBriefParams): Promise<GameBrie
           const [x, y] = pairs[0];
           const wM = [Math.abs(x.points - winnerScore) <= TOL ? x : y];
           const lM = [wM[0] === x ? y : x];
-          const seasonAverages = await computeSeasonAverages(seasonLeagueId, week, week);
+          const seasonAverages = await computeSeasonAverages(seasonLeagueId, nflWeekNumber, nflWeekNumber);
 
-          // JADDL week N is NFL week N. A failure here must not fail the brief:
+          // A failure here must not fail the brief:
           // league facts are the point, real-world colour is enrichment.
           let nflWeek: NflWeek | null = null;
-          if (!isPlayoff) {
-            try { nflWeek = await loadNflWeek(year, week); }
-            catch { nflWeek = null; }
-          }
+          try { nflWeek = await loadNflWeek(year, nflWeekNumber); }
+          catch { nflWeek = null; }
           const ids = [...new Set([...wM[0].starters, ...lM[0].starters,
                                    ...wM[0].players, ...lM[0].players])];
           const players = await getPlayers(ids);
@@ -595,10 +600,10 @@ export async function buildGameBrief(params: BuildBriefParams): Promise<GameBrie
   };
 
   const cohorts = {
-    winnerRecord: recordCohort(history, year, week, ww, wl, wt, championships),
-    loserRecord: recordCohort(history, year, week, lw, ll, lt, championships),
-    winnerStart: startLadder(history, year, week, winnerId),
-    loserStart: startLadder(history, year, week, loserId),
+    winnerRecord: recordCohort(history, year, recordWeek, ww, wl, wt, championships),
+    loserRecord: recordCohort(history, year, recordWeek, lw, ll, lt, championships),
+    winnerStart: startLadder(history, year, recordWeek, winnerId),
+    loserStart: startLadder(history, year, recordWeek, loserId),
     game: gameExtremes(history, winnerScore, loserScore),
     winnerStreak: streakOf(winner.streakAfter),
     loserStreak: streakOf(loser.streakAfter),
