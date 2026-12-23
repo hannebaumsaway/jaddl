@@ -618,6 +618,10 @@ published Contentful article at `news/[id]` and the unpublished preview at
   scoreboard beside it after a score correction. It also decides which game is
   the week high / biggest margin / closest, and the in-flow game marker reuses
   that tag rather than recomputing it.
+- `src/lib/articles/week.ts` — playoff **articles** are filed under the NFL week
+  (2026's quarterfinals are week 15) while playoff **games** are stored by round.
+  Every label and slate lookup converts through here. File playoff recaps under
+  the NFL week with `playoff: true`; `pnpm brief --playoff` takes the round.
 - `widgets.tsx` — `GameMarker`, `PlayerLine`, `SeriesArc`, `HonorsStrip`,
   `PullQuote`. Deliberately unequal in weight: the game marker is a rule across
   the column, the player line is an annotation hanging off it. Only `GameMarker`

@@ -19,6 +19,7 @@ import { getContentfulClient } from '@/lib/contentful/client';
 import { richTextToMarkdown } from '@/lib/articles/from-rich-text';
 import { parseArticleMarkdown } from '@/lib/articles/markdown';
 import { loadWeekSlate } from '@/lib/articles/slate';
+import { articleWeekTag } from '@/lib/articles/week';
 import { ArticleShell } from '@/components/article/article-shell';
 import { ArticleBody } from '@/components/article/article-body';
 import s from '@/components/article/article.module.css';
@@ -75,7 +76,7 @@ export default async function ArticlePreviewPage(props: { params: Promise<{ id: 
     : null;
 
   const published = !!entry.sys.publishedVersion;
-  const weekLabel = isPlayoff ? `ROUND ${week}` : `WK ${String(week).padStart(2, '0')}`;
+  const weekLabel = articleWeekTag(year, week, isPlayoff);
 
   return (
     <ArticleShell

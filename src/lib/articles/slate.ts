@@ -13,6 +13,7 @@
 
 import { getTeamProfiles } from '@/lib/contentful/api';
 import { getScoreboardGames } from '@/lib/supabase/scores';
+import { articlePlayoffRound, articleWeekLabel } from './week';
 import {
   enhanceGamesWithTeamProfiles,
   summarizeGames,
@@ -39,6 +40,8 @@ export interface WeekSlate {
   year: number;
   week: number;
   isPlayoff: boolean;
+  /** "Week 8" or "Quarterfinals". */
+  label: string;
   games: SlateGame[];
   high: number;
   low: number;
@@ -70,7 +73,9 @@ function toSides(game: EnhancedGame): { winner: SlateSide; loser: SlateSide; isT
 }
 
 /**
- * Every completed game of one week, ordered by winning score.
+ * Every completed game of one week, ordered by winning score. `week` is the
+ * article's week, so for the playoffs it is an NFL week and is converted to the
+ * round its games are stored under.
  *
  * Returns null when the week has no finished games — an article published
  * before its week is imported should render without a rail rather than with an
@@ -84,7 +89,12 @@ export async function loadWeekSlate(
   if (!year || !week) return null;
 
   const [rows, profiles] = await Promise.all([
-    getScoreboardGames({ mode: 'week', year, week, isPlayoffs: isPlayoff }),
+    getScoreboardGames({
+      mode: 'week',
+      year,
+      week: isPlayoff ? articlePlayoffRound(year, week) : week,
+      isPlayoffs: isPlayoff,
+    }),
     getTeamProfiles(),
   ]);
 
@@ -121,6 +131,7 @@ export async function loadWeekSlate(
     year,
     week,
     isPlayoff,
+    label: articleWeekLabel(year, week, isPlayoff),
     games,
     high: highScore,
     low: Math.min(...scores),

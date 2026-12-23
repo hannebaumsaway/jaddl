@@ -3,6 +3,7 @@ import { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { getJaddlArticleById, getJaddlArticleBySlug } from '@/lib/contentful/api';
 import { loadWeekSlate } from '@/lib/articles/slate';
+import { articleWeekLabel, articleWeekTag } from '@/lib/articles/week';
 import { ArticleDetailClient } from './article-detail-client';
 
 interface ArticlePageProps {
@@ -34,12 +35,7 @@ export async function generateMetadata(props: ArticlePageProps): Promise<Metadat
   }
 
   // Build a rich description
-  const weekType = article.isPlayoff ? 
-    (article.week === 13 ? 'Quarterfinals' : 
-     article.week === 14 ? 'Semifinals' : 
-     article.week === 15 ? 'Championship' : 
-     `Playoff Week ${article.week}`) : 
-    `Week ${article.week}`;
+  const weekType = articleWeekLabel(article.year, article.week, article.isPlayoff);
 
   const description = article.subtitle || 
     `${article.year} Season ${weekType} recap` + 
@@ -94,5 +90,11 @@ export default async function ArticlePage(props: ArticlePageProps) {
   // cannot disagree with the scoreboard beside it after a score correction.
   const slate = await loadWeekSlate(article.year, article.week, article.isPlayoff);
 
-  return <ArticleDetailClient article={article} slate={slate} />;
+  return (
+    <ArticleDetailClient
+      article={article}
+      slate={slate}
+      weekLabel={articleWeekTag(article.year, article.week, article.isPlayoff)}
+    />
+  );
 }

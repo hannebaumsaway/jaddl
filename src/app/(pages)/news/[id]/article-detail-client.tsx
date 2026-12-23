@@ -16,6 +16,7 @@ import s from '@/components/article/article.module.css';
 interface ArticleDetailClientProps {
   article: ProcessedJaddlArticle;
   slate: WeekSlate | null;
+  weekLabel: string;
 }
 
 /**
@@ -33,7 +34,7 @@ function headingText(node: any): string {
     .trim();
 }
 
-export function ArticleDetailClient({ article, slate }: ArticleDetailClientProps) {
+export function ArticleDetailClient({ article, slate, weekLabel }: ArticleDetailClientProps) {
   const { isOpen, imageUrl, imageAlt, title, openLightbox, closeLightbox } = useLightbox();
 
   /** The rail already decided which game is the week high / closest / blowout. */
@@ -125,12 +126,6 @@ export function ArticleDetailClient({ article, slate }: ArticleDetailClientProps
       underline: text => <u className="underline">{text}</u>,
     },
   };
-
-  const weekLabel = article.week === 0
-    ? 'PRESEASON'
-    : article.isPlayoff
-    ? `ROUND ${article.week}`
-    : `WK ${String(article.week).padStart(2, '0')}`;
 
   return (
     <>

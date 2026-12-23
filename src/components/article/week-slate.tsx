@@ -18,9 +18,7 @@ import s from './article.module.css';
 
 
 export function WeekSlateRail({ slate, id = 'slate' }: { slate: WeekSlate; id?: string }) {
-  const label = slate.isPlayoff
-    ? `ROUND ${slate.week} · ${slate.year}`
-    : `WEEK ${slate.week} · ${slate.year}`;
+  const label = `${slate.label.toUpperCase()} · ${slate.year}`;
 
   return (
     <div className={s.slate}>
